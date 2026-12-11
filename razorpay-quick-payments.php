@@ -18,12 +18,6 @@ session_start();
 
 
 add_action('plugins_loaded', 'wordpressRazorpayInit', 0); // not sure if this is the right hook
-add_action('admin_post_create_order','dummy');// adding dummy action to create order so that it passes the has_action check
-add_action('admin_post_nopriv_create_order','dummy');
-function dummy()
-{
-    return 1;
-}
 
 function wordpressRazorpayInit()
 {
@@ -72,8 +66,11 @@ function wordpressRazorpayInit()
 
             // Creates a customizable tag for us to place our pay button anywhere using [RZP]
             add_shortcode('RZP', array($this, 'checkout'));
-            // Order is created before response is checked, and is done by giving a lower priority
-            add_action('init', array($this, 'razorpayOrderCreationResponse'),9);
+            // admin-post.php fires these hooks only for that endpoint, which scopes order
+            // creation to the plugin's own AJAX call. Running it on `init` exposed it to
+            // any front-end URL carrying ?page_id= (STRIX-14845).
+            add_action('admin_post_create_order', array($this, 'razorpayOrderCreationResponse'));
+            add_action('admin_post_nopriv_create_order', array($this, 'razorpayOrderCreationResponse'));
             // check_razorpay_response is called when form data is sent to admin-post.php
             add_action('init', array($this, 'wpCheckRazorpayResponse'),10);
             // Adding links on the plugin page for docs, support and settings
@@ -170,7 +167,10 @@ function wordpressRazorpayInit()
                     }
                     catch (Exception $e)
                     {
-                        $razorpayArgs['error'] = 'Wordpress Error : ' . $e->getMessage();
+                        // The exception can carry request detail; keep it server-side and
+                        // return a generic message to the (unauthenticated) caller.
+                        error_log('Razorpay Quick Payments: order creation failed: ' . $e->getMessage());
+                        $razorpayArgs['error'] = 'Unable to create the order. Please try again.';
                     }
 
                     if (isset($razorpayArgs['error']) === false)
@@ -206,11 +206,26 @@ function wordpressRazorpayInit()
                     }
                 }
 
-                $json = json_encode($razorpayArgs);
+                // Post meta is untrusted (WordPress does not sanitise unregistered
+                // meta). Hex-escape HTML-significant characters so a value can never
+                // break out of the JSON body. wp_json_encode (not json_encode) retries
+                // after sanitising invalid UTF-8, so a malformed meta value cannot turn
+                // into a silent empty response.
+                $json = wp_json_encode(
+                    $razorpayArgs,
+                    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+                );
+
+                if ($json === false)
+                {
+                    $json = wp_json_encode(array('error' => 'Could not encode order response'));
+                }
 
                 header('Content-Type: application/json');
+                header('X-Content-Type-Options: nosniff');
 
                 echo $json;
+                exit;
             }
         }
 
@@ -286,7 +301,8 @@ function wordpressRazorpayInit()
                 catch(Exception $e)
                 {
                     $success = false;
-                    $error = 'Wordpress Error: ' . $e->getMessage();
+                    error_log('Razorpay Quick Payments: signature verification failed: ' . $e->getMessage());
+                    $error = 'Payment could not be verified. Please contact the store owner.';
                 }
 
                 if ($success === true)
@@ -299,8 +315,17 @@ function wordpressRazorpayInit()
                     $this->message = 'Thank you for shopping with us. However, the payment failed.\n' . $error ;
                 }
 
-                // Appending script tags to handle if output is not returned to ajax response
-                $this->message = "<script>var displayRzpModal = '" . $this->message . "';</script>";
+                // Appending script tags to handle if output is not returned to ajax response.
+                // The message is interpolated into a JavaScript string literal, so encode
+                // it for that context rather than emitting it raw.
+                $encodedMessage = wp_json_encode($this->message, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+
+                if ($encodedMessage === false)
+                {
+                    $encodedMessage = '""';
+                }
+
+                $this->message = "<script>var displayRzpModal = " . $encodedMessage . ";</script>";
 
                 echo ($this->message);
             }
