@@ -45,7 +45,7 @@ class RZP_Templates
                 'razorpay_fields'
             );
 
-            register_setting('razorpay_fields', $settingField);
+            register_setting('razorpay_fields', $settingField, array('sanitize_callback' => 'sanitize_text_field'));
         }
     }
 
@@ -69,10 +69,10 @@ class RZP_Templates
     {
         $default = get_option('enabled_field');
 
-        $escaped_default = esc_attr($default);
+        $checked = ($default === 'on') ? 'checked' : '';
 
         $enable = <<<EOT
-<input type="checkbox" name="enabled_field" id="enable" value="{$escaped_default}" checked/>
+<input type="checkbox" name="enabled_field" id="enable" value="1" {$checked}/>
 <label for ="enable">Enable Razorpay Payment Module.</label>
 EOT;
 
@@ -154,13 +154,11 @@ EOT;
     {
         $default = get_option('payment_action_field');
 
-        $escaped_default = esc_attr($default);
-
         $selected_capture = ($default == 'capture') ? 'selected' : '' ;
         $selected_authorize = ($default == 'authorize') ? 'selected' : '' ;
 
         $paymentAction = <<<EOT
-<select name="payment_action_field" id="payment_action" value="{$escaped_default}" />
+<select name="payment_action_field" id="payment_action">
     <option value="capture" {$selected_capture}>Authorize and Capture</option>
     <option value="authorize" {$selected_authorize}>Authorize</option>
 </select>
