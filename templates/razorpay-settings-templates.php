@@ -69,8 +69,10 @@ class RZP_Templates
     {
         $default = get_option('enabled_field');
 
+        $escaped_default = esc_attr($default);
+
         $enable = <<<EOT
-<input type="checkbox" name="enabled_field" id="enable" value="{$default}" checked/>
+<input type="checkbox" name="enabled_field" id="enable" value="{$escaped_default}" checked/>
 <label for ="enable">Enable Razorpay Payment Module.</label>
 EOT;
 
@@ -84,8 +86,10 @@ EOT;
     {
         $default = get_option('title_field', "Credit Card/Debit Card/NetBanking");
 
+        $escaped_default = esc_attr($default);
+
         $title = <<<EOT
-<input type="text" name="title_field" id="title" size="35" value="{$default}" /><br>
+<input type="text" name="title_field" id="title" size="35" value="{$escaped_default}" /><br>
 <label for ="title">This controls the title which the user sees during checkout.</label>
 EOT;
 
@@ -99,8 +103,10 @@ EOT;
     {
         $default = get_option('description_field', "Pay securely by Credit or Debit card or internet banking through Razorpay");
 
+        $escaped_default = esc_attr($default);
+
         $description = <<<EOT
-<input type="text" name="description_field" id="description" size="35" value="{$default}" /><br>
+<input type="text" name="description_field" id="description" size="35" value="{$escaped_default}" /><br>
 <label for ="description">This controls the display which the user sees during checkout.</label>
 EOT;
 
@@ -114,8 +120,10 @@ EOT;
     {
         $default = get_option('key_id_field');
 
+        $escaped_default = esc_attr($default);
+
         $keyID = <<<EOT
-<input type="text" name="key_id_field" id="key_id" size="35" value="{$default}" /><br>
+<input type="text" name="key_id_field" id="key_id" size="35" value="{$escaped_default}" /><br>
 <label for ="key_id">The key Id and key secret can be generated from "API Keys" section of Razorpay Dashboard. Use test or live for test or live mode.</label>
 EOT;
 
@@ -129,8 +137,10 @@ EOT;
     {
         $default = get_option('key_secret_field');
 
+        $escaped_default = esc_attr($default);
+
         $keySecret = <<<EOT
-<input type="text" name="key_secret_field" id="key_secret" size="35" value="{$default}" /><br>
+<input type="text" name="key_secret_field" id="key_secret" size="35" value="{$escaped_default}" /><br>
 <label for ="key_id">The key Id and key secret can be generated from "API Keys" section of Razorpay Dashboard. Use test or live for test or live mode.</label>
 EOT;
 
@@ -144,11 +154,13 @@ EOT;
     {
         $default = get_option('payment_action_field');
 
+        $escaped_default = esc_attr($default);
+
         $selected_capture = ($default == 'capture') ? 'selected' : '' ;
         $selected_authorize = ($default == 'authorize') ? 'selected' : '' ;
 
         $paymentAction = <<<EOT
-<select name="payment_action_field" id="payment_action" value="{$default}" />
+<select name="payment_action_field" id="payment_action" value="{$escaped_default}" />
     <option value="capture" {$selected_capture}>Authorize and Capture</option>
     <option value="authorize" {$selected_authorize}>Authorize</option>
 </select>

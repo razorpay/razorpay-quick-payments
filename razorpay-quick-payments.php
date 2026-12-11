@@ -133,9 +133,29 @@ function wordpressRazorpayInit()
         }
 
 
+        /**
+         * Only the plugin's own AJAX endpoint may create an order. The handler used
+         * to run on every `init`, so any front-end URL carrying ?page_id= reached it.
+         * Requiring the action and the admin-post.php path keeps the endpoint scoped.
+         */
+        function isOrderCreationRequest()
+        {
+            if (isset($_REQUEST['action']) === false || $_REQUEST['action'] !== 'create_order')
+            {
+                return false;
+            }
+
+            if (isset($_SERVER['SCRIPT_NAME']) === false)
+            {
+                return false;
+            }
+
+            return basename($_SERVER['SCRIPT_NAME']) === 'admin-post.php';
+        }
+
         function razorpayOrderCreationResponse()
         {
-            if (empty($_GET['page_id']) === false)
+            if ($this->isOrderCreationRequest() === true && empty($_GET['page_id']) === false)
             {
                 // Random order ID
                 $orderID = (string)mt_rand(0, mt_getrandmax());
@@ -206,11 +226,23 @@ function wordpressRazorpayInit()
                     }
                 }
 
-                $json = json_encode($razorpayArgs);
+                // Post meta is untrusted (WordPress does not sanitise unregistered
+                // meta). Hex-escape HTML-significant characters so the body cannot be
+                // parsed as markup if anything ever coerces the content type, and
+                // stop WordPress from replacing our header by terminating here.
+                $json = json_encode(
+                    $razorpayArgs,
+                    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+                );
 
-                header('Content-Type: application/json');
+                if (headers_sent() === false)
+                {
+                    header('Content-Type: application/json');
+                    header('X-Content-Type-Options: nosniff');
+                }
 
                 echo $json;
+                exit;
             }
         }
 
@@ -299,8 +331,10 @@ function wordpressRazorpayInit()
                     $this->message = 'Thank you for shopping with us. However, the payment failed.\n' . $error ;
                 }
 
-                // Appending script tags to handle if output is not returned to ajax response
-                $this->message = "<script>var displayRzpModal = '" . $this->message . "';</script>";
+                // Appending script tags to handle if output is not returned to ajax response.
+                // The message is interpolated into a JavaScript string literal, so encode
+                // it for that context rather than emitting it raw.
+                $this->message = "<script>var displayRzpModal = " . wp_json_encode($this->message, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ";</script>";
 
                 echo ($this->message);
             }
