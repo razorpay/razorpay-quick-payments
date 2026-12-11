@@ -3,7 +3,7 @@ Contributors: razorpay
 Tags: razorpay, payments, india, quick, simple
 Requires at least: 3.0.1
 Tested up to: 6.7
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -36,6 +36,11 @@ For this plugin to work correctly, please mention the following items as page me
 3. 'amount' with a minimum of 1 rupee.
 
 == Changelog ==
+
+= 1.3.2 =
+* Security: scope order creation to the plugin's own AJAX endpoint and encode output to close a stored XSS (STRIX-14845)
+* Sanitise settings values on save and escape them on output
+* Return a generic error message to the caller instead of the Razorpay exception text
 
 = 1.3.1 =
 * Updated SDK to 2.9.0
