@@ -129,6 +129,97 @@ function wordpressRazorpayInit()
             return null;
         }
 
+        /**
+         * Returns the requested post only if the current visitor may pay for it.
+         *
+         * Guests must be able to check out, so this cannot require a login. It applies
+         * the visibility rules WordPress would apply to the page itself, because
+         * get_post_meta() and get_the_title() do not enforce any (Strix #14799).
+         **/
+        function getPayablePost($pageID)
+        {
+            // Reject anything that is not a plain positive integer, including arrays.
+            // An ID of 0 must never reach get_post(), which would use the global post.
+            if (is_string($pageID) === false or ctype_digit($pageID) === false or (int) $pageID === 0)
+            {
+                return null;
+            }
+
+            $post = get_post((int) $pageID);
+
+            if (empty($post) === true)
+            {
+                return null;
+            }
+
+            // Checked for everyone: the status and read_post checks below ignore the post
+            // type, so they would let through internal types such as menu items.
+            if ($this->isPostTypeViewable($post) === false)
+            {
+                return null;
+            }
+
+            // read_post keeps private pages and draft previews working for permitted users
+            if ($this->isPostStatusViewable($post) === false and current_user_can('read_post', $post->ID) === false)
+            {
+                return null;
+            }
+
+            if (post_password_required($post) === true)
+            {
+                return null;
+            }
+
+            return $post;
+        }
+
+        /**
+         * Whether the post type has front-end pages. is_post_type_viewable() was added
+         * in WordPress 4.4, older versions get the same rule.
+         **/
+        function isPostTypeViewable($post)
+        {
+            $postType = get_post_type_object($post->post_type);
+
+            if (empty($postType) === true)
+            {
+                return false;
+            }
+
+            if (function_exists('is_post_type_viewable') === true)
+            {
+                return is_post_type_viewable($postType);
+            }
+
+            return ($postType->publicly_queryable or ($postType->_builtin and $postType->public));
+        }
+
+        /**
+         * Whether the post status is public. is_post_status_viewable() was added in
+         * WordPress 5.7, older versions get the same rule.
+         **/
+        function isPostStatusViewable($post)
+        {
+            // get_post_status() resolves attachments to the status of their parent
+            $postStatus = get_post_status_object(get_post_status($post));
+
+            if (empty($postStatus) === true)
+            {
+                return false;
+            }
+
+            if (function_exists('is_post_status_viewable') === true)
+            {
+                return is_post_status_viewable($postStatus);
+            }
+
+            if ($postStatus->internal or $postStatus->protected)
+            {
+                return false;
+            }
+
+            return ($postStatus->publicly_queryable or ($postStatus->_builtin and $postStatus->public));
+        }
 
         function razorpayOrderCreationResponse()
         {
@@ -137,19 +228,32 @@ function wordpressRazorpayInit()
                 // Random order ID
                 $orderID = (string)mt_rand(0, mt_getrandmax());
 
-                // Create a custom field and call it 'amount', and assign the value in paise
-                $pageID = $_GET['page_id'];
+                $post = $this->getPayablePost($_GET['page_id']);
 
-                $metadata = get_post_meta($pageID);
+                $amount = 0;
 
-                if (empty($metadata) === true)
+                if ($post !== null)
                 {
-                    $razorpayArgs['error'] = 'Post with given page ID not found';
+                    $pageID = $post->ID;
+
+                    $metadata = get_post_meta($pageID);
+
+                    // Create a custom field and call it 'amount', and assign the value in paise
+                    if (isset($metadata['amount'][0]) === true)
+                    {
+                        $amount = (int) (number_format((float) $metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
+                    }
+                }
+
+                if ($amount <= 0)
+                {
+                    // One message for every rejection, so that a caller cannot tell a
+                    // hidden post from a missing one. Sent as a 200 because
+                    // checkout.phtml only handles successful responses.
+                    $razorpayArgs['error'] = 'Payment is not available for this page.';
                 }
                 else
                 {
-                    $amount = (int) (number_format($metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
-
                     $productInfo = $this->getProductDecription($metadata, $pageID);
 
                     $name = $this->getProductName($metadata);
