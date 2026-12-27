@@ -268,6 +268,15 @@ function wordpressRazorpayInit()
 
                         $razorpayOrder = $api->order->create($data);
 
+                        // wpCheckRazorpayResponse() has already closed the session on init, so
+                        // reopen it to store the order. The cookie was sent on plugins_loaded;
+                        // sending it again here would drop its SameSite=None attribute.
+                        // Without the session the payment could not be verified, so stop
+                        // before the customer is asked to pay.
+                        if (session_status() !== PHP_SESSION_ACTIVE and session_start(array('use_cookies' => 0)) === false)
+                        {
+                            throw new Exception('the session could not be reopened');
+                        }
                     }
                     catch (Exception $e)
                     {
@@ -279,15 +288,6 @@ function wordpressRazorpayInit()
 
                     if (isset($razorpayArgs['error']) === false)
                     {
-
-                        // wpCheckRazorpayResponse() has already closed the session on init, so
-                        // reopen it or the order is lost and the payment cannot be verified.
-                        // The cookie was sent on plugins_loaded; sending it again here would
-                        // drop its SameSite=None attribute.
-                        if (session_status() !== PHP_SESSION_ACTIVE)
-                        {
-                            session_start(array('use_cookies' => 0));
-                        }
 
                         // Stores the data as a cached variable temporarily
                         $_SESSION['rzp_QP_order_id'] = $razorpayOrder['id'];
