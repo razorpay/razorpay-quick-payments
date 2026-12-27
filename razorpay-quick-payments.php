@@ -414,6 +414,12 @@ function wordpressRazorpayInit()
 
                 $orders = isset($_SESSION['rzp_QP_orders']) ? $_SESSION['rzp_QP_orders'] : array();
 
+                // Checkouts started on 1.3.1 or older, before the plugin was updated
+                if (isset($_SESSION['rzp_QP_order_id'], $_SESSION['rzp_QP_amount']))
+                {
+                    $orders += array($_SESSION['rzp_QP_order_id'] => $_SESSION['rzp_QP_amount']);
+                }
+
                 $success = false;
 
                 // The signature covers the order ID, so it only matches the order that was paid
