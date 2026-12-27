@@ -111,7 +111,7 @@ function wordpressRazorpayInit()
 
             $metadata = get_post_meta($pageID);
 
-            $amount = (int) (number_format($metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
+            $amount = $this->getAmount($metadata);
 
             if (isset($this->keyID) && isset($this->keySecret) && $amount!=null)
             {
@@ -238,11 +238,7 @@ function wordpressRazorpayInit()
 
                     $metadata = get_post_meta($pageID);
 
-                    // Create a custom field and call it 'amount', and assign the value in paise
-                    if (isset($metadata['amount'][0]) === true)
-                    {
-                        $amount = (int) (number_format((float) $metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
-                    }
+                    $amount = $this->getAmount($metadata);
                 }
 
                 if ($amount <= 0)
@@ -340,6 +336,20 @@ function wordpressRazorpayInit()
                 echo $json;
                 exit;
             }
+        }
+
+        /**
+         * Returns the 'amount' custom field in the smallest currency unit, or 0 if it
+         * is missing or not a number
+         **/
+        function getAmount($metadata)
+        {
+            if (isset($metadata['amount'][0]) === false)
+            {
+                return 0;
+            }
+
+            return (int) (number_format((float) $metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
         }
 
         function getProductName($metadata)
