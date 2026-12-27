@@ -280,6 +280,15 @@ function wordpressRazorpayInit()
                     if (isset($razorpayArgs['error']) === false)
                     {
 
+                        // wpCheckRazorpayResponse() has already closed the session on init, so
+                        // reopen it or the order is lost and the payment cannot be verified.
+                        // The cookie was sent on plugins_loaded; sending it again here would
+                        // drop its SameSite=None attribute.
+                        if (session_status() !== PHP_SESSION_ACTIVE)
+                        {
+                            session_start(array('use_cookies' => 0));
+                        }
+
                         // Stores the data as a cached variable temporarily
                         $_SESSION['rzp_QP_order_id'] = $razorpayOrder['id'];
                         $_SESSION['rzp_QP_amount'] = $amount;
