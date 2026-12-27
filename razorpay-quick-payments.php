@@ -285,9 +285,9 @@ function wordpressRazorpayInit()
                     if (isset($razorpayArgs['error']) === false)
                     {
 
-                        // Stores the data as a cached variable temporarily
-                        $_SESSION['rzp_QP_order_id'] = $razorpayOrder['id'];
-                        $_SESSION['rzp_QP_amount'] = $amount;
+                        // Keep every order of this session, so that starting a second
+                        // checkout does not break verification of the first
+                        $_SESSION['rzp_QP_orders'][$razorpayOrder['id']] = $amount;
                         if( ! function_exists('get_plugin_data') ){
                             require_once( ABSPATH . 'wp-admin/includes/plugin.php' );
                         }
@@ -410,21 +410,32 @@ function wordpressRazorpayInit()
 
             if (!empty($attributes))
             {
-                $amount = $_SESSION['rzp_QP_amount'] / pow(10, (int)$this->getCurrencyObject()['exponent']); // paise to rupees
-
                 $api = new Api($this->keyID, $this->keySecret);
 
+                $orders = isset($_SESSION['rzp_QP_orders']) ? $_SESSION['rzp_QP_orders'] : array();
 
-                $success = true;
+                $success = false;
 
-                try
+                // The signature covers the order ID, so it only matches the order that was paid
+                foreach ($orders as $orderID => $orderAmount)
                 {
-                    $api->utility->verifyPaymentSignature($attributes);
+                    try
+                    {
+                        $api->utility->verifyPaymentSignature($attributes + array('razorpay_order_id' => $orderID));
+
+                        $success = true;
+                        $amount = $orderAmount / pow(10, (int)$this->getCurrencyObject()['exponent']); // paise to rupees
+                        break;
+                    }
+                    catch(Exception $e)
+                    {
+                        // Not this order, try the next one
+                    }
                 }
-                catch(Exception $e)
+
+                if ($success === false)
                 {
-                    $success = false;
-                    error_log('Razorpay Quick Payments: signature verification failed: ' . $e->getMessage());
+                    error_log('Razorpay Quick Payments: signature verification failed for all ' . count($orders) . ' orders in the session');
                     $error = 'Payment could not be verified. Please contact the store owner.';
                 }
 
@@ -481,7 +492,6 @@ function wordpressRazorpayInit()
             {
                 return array(
                     'razorpay_payment_id' => sanitize_text_field($_POST['razorpay_payment_id']),
-                    'razorpay_order_id'   => $_SESSION['rzp_QP_order_id'],
                     'razorpay_signature'  => sanitize_text_field($_POST['razorpay_signature'])
                 );
             }
