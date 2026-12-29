@@ -111,7 +111,7 @@ function wordpressRazorpayInit()
 
             $metadata = get_post_meta($pageID);
 
-            $amount = (int) (number_format($metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
+            $amount = $this->getAmount($metadata);
 
             if (isset($this->keyID) && isset($this->keySecret) && $amount!=null)
             {
@@ -129,6 +129,97 @@ function wordpressRazorpayInit()
             return null;
         }
 
+        /**
+         * Returns the requested post only if the current visitor may pay for it.
+         *
+         * Guests must be able to check out, so this cannot require a login. It applies
+         * the visibility rules WordPress would apply to the page itself, because
+         * get_post_meta() and get_the_title() do not enforce any (Strix #14799).
+         **/
+        function getPayablePost($pageID)
+        {
+            // Reject anything that is not a plain positive integer, including arrays.
+            // An ID of 0 must never reach get_post(), which would use the global post.
+            if (is_string($pageID) === false or ctype_digit($pageID) === false or (int) $pageID === 0)
+            {
+                return null;
+            }
+
+            $post = get_post((int) $pageID);
+
+            if (empty($post) === true)
+            {
+                return null;
+            }
+
+            // Checked for everyone: the status and read_post checks below ignore the post
+            // type, so they would let through internal types such as menu items.
+            if ($this->isPostTypeViewable($post) === false)
+            {
+                return null;
+            }
+
+            // read_post keeps private pages and draft previews working for permitted users
+            if ($this->isPostStatusViewable($post) === false and current_user_can('read_post', $post->ID) === false)
+            {
+                return null;
+            }
+
+            if (post_password_required($post) === true)
+            {
+                return null;
+            }
+
+            return $post;
+        }
+
+        /**
+         * Whether the post type has front-end pages. is_post_type_viewable() was added
+         * in WordPress 4.4, older versions get the same rule.
+         **/
+        function isPostTypeViewable($post)
+        {
+            $postType = get_post_type_object($post->post_type);
+
+            if (empty($postType) === true)
+            {
+                return false;
+            }
+
+            if (function_exists('is_post_type_viewable') === true)
+            {
+                return is_post_type_viewable($postType);
+            }
+
+            return ($postType->publicly_queryable or ($postType->_builtin and $postType->public));
+        }
+
+        /**
+         * Whether the post status is public. is_post_status_viewable() was added in
+         * WordPress 5.7, older versions get the same rule.
+         **/
+        function isPostStatusViewable($post)
+        {
+            // get_post_status() resolves attachments to the status of their parent
+            $postStatus = get_post_status_object(get_post_status($post));
+
+            if (empty($postStatus) === true)
+            {
+                return false;
+            }
+
+            if (function_exists('is_post_status_viewable') === true)
+            {
+                return is_post_status_viewable($postStatus);
+            }
+
+            if ($postStatus->internal or $postStatus->protected)
+            {
+                return false;
+            }
+
+            return ($postStatus->publicly_queryable or ($postStatus->_builtin and $postStatus->public));
+        }
 
         function razorpayOrderCreationResponse()
         {
@@ -137,19 +228,28 @@ function wordpressRazorpayInit()
                 // Random order ID
                 $orderID = (string)mt_rand(0, mt_getrandmax());
 
-                // Create a custom field and call it 'amount', and assign the value in paise
-                $pageID = $_GET['page_id'];
+                $post = $this->getPayablePost($_GET['page_id']);
 
-                $metadata = get_post_meta($pageID);
+                $amount = 0;
 
-                if (empty($metadata) === true)
+                if ($post !== null)
                 {
-                    $razorpayArgs['error'] = 'Post with given page ID not found';
+                    $pageID = $post->ID;
+
+                    $metadata = get_post_meta($pageID);
+
+                    $amount = $this->getAmount($metadata);
+                }
+
+                if ($amount <= 0)
+                {
+                    // One message for every rejection, so that a caller cannot tell a
+                    // hidden post from a missing one. Sent as a 200 because
+                    // checkout.phtml only handles successful responses.
+                    $razorpayArgs['error'] = 'Payment is not available for this page.';
                 }
                 else
                 {
-                    $amount = (int) (number_format($metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
-
                     $productInfo = $this->getProductDecription($metadata, $pageID);
 
                     $name = $this->getProductName($metadata);
@@ -164,6 +264,15 @@ function wordpressRazorpayInit()
 
                         $razorpayOrder = $api->order->create($data);
 
+                        // wpCheckRazorpayResponse() has already closed the session on init, so
+                        // reopen it to store the order. The cookie was sent on plugins_loaded;
+                        // sending it again here would drop its SameSite=None attribute.
+                        // Without the session the payment could not be verified, so stop
+                        // before the customer is asked to pay.
+                        if (session_status() !== PHP_SESSION_ACTIVE and session_start(array('use_cookies' => 0)) === false)
+                        {
+                            throw new Exception('the session could not be reopened');
+                        }
                     }
                     catch (Exception $e)
                     {
@@ -176,9 +285,9 @@ function wordpressRazorpayInit()
                     if (isset($razorpayArgs['error']) === false)
                     {
 
-                        // Stores the data as a cached variable temporarily
-                        $_SESSION['rzp_QP_order_id'] = $razorpayOrder['id'];
-                        $_SESSION['rzp_QP_amount'] = $amount;
+                        // Keep every order of this session, so that starting a second
+                        // checkout does not break verification of the first
+                        $_SESSION['rzp_QP_orders'][$razorpayOrder['id']] = $amount;
                         if( ! function_exists('get_plugin_data') ){
                             require_once( ABSPATH . 'wp-admin/includes/plugin.php' );
                         }
@@ -227,6 +336,20 @@ function wordpressRazorpayInit()
                 echo $json;
                 exit;
             }
+        }
+
+        /**
+         * Returns the 'amount' custom field in the smallest currency unit, or 0 if it
+         * is missing or not a number
+         **/
+        function getAmount($metadata)
+        {
+            if (isset($metadata['amount'][0]) === false)
+            {
+                return 0;
+            }
+
+            return (int) (number_format((float) $metadata['amount'][0] * pow(10, (int)$this->getCurrencyObject()['exponent']), 0, ".", ""));
         }
 
         function getProductName($metadata)
@@ -287,21 +410,38 @@ function wordpressRazorpayInit()
 
             if (!empty($attributes))
             {
-                $amount = $_SESSION['rzp_QP_amount'] / pow(10, (int)$this->getCurrencyObject()['exponent']); // paise to rupees
-
                 $api = new Api($this->keyID, $this->keySecret);
 
+                $orders = isset($_SESSION['rzp_QP_orders']) ? $_SESSION['rzp_QP_orders'] : array();
 
-                $success = true;
-
-                try
+                // Checkouts started on 1.3.1 or older, before the plugin was updated
+                if (isset($_SESSION['rzp_QP_order_id'], $_SESSION['rzp_QP_amount']))
                 {
-                    $api->utility->verifyPaymentSignature($attributes);
+                    $orders += array($_SESSION['rzp_QP_order_id'] => $_SESSION['rzp_QP_amount']);
                 }
-                catch(Exception $e)
+
+                $success = false;
+
+                // The signature covers the order ID, so it only matches the order that was paid
+                foreach ($orders as $orderID => $orderAmount)
                 {
-                    $success = false;
-                    error_log('Razorpay Quick Payments: signature verification failed: ' . $e->getMessage());
+                    try
+                    {
+                        $api->utility->verifyPaymentSignature($attributes + array('razorpay_order_id' => $orderID));
+
+                        $success = true;
+                        $amount = $orderAmount / pow(10, (int)$this->getCurrencyObject()['exponent']); // paise to rupees
+                        break;
+                    }
+                    catch(Exception $e)
+                    {
+                        // Not this order, try the next one
+                    }
+                }
+
+                if ($success === false)
+                {
+                    error_log('Razorpay Quick Payments: signature verification failed for all ' . count($orders) . ' orders in the session');
                     $error = 'Payment could not be verified. Please contact the store owner.';
                 }
 
@@ -358,7 +498,6 @@ function wordpressRazorpayInit()
             {
                 return array(
                     'razorpay_payment_id' => sanitize_text_field($_POST['razorpay_payment_id']),
-                    'razorpay_order_id'   => $_SESSION['rzp_QP_order_id'],
                     'razorpay_signature'  => sanitize_text_field($_POST['razorpay_signature'])
                 );
             }
